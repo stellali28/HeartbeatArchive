@@ -10,6 +10,19 @@ public class Ripples : MonoBehaviour
     public int calmBpm = 60;
     public int fastBpm = 110;
 
+    [Header("Water (optional)")]
+    public WaterTexture water;          // assign to make beats disturb a real water surface
+    public float dropStrength = 1.5f;   // how hard each beat hits the water
+    public bool drawRings = true;       // the outline rings; turn off when using water
+
+    [Header("Glow lights")]
+    public bool useLights = true;       // a colored light per person that flashes on their beat
+    public float lightHeight = 0.8f;
+    public float lightRange = 4f;
+    public float lightFlash = 4f;       // intensity on a beat
+    public float lightIdle = 0.3f;      // intensity between beats
+    public float lightFade = 3f;
+
     [Header("Ripple look")]
     public float speed = 1.5f;          // how fast rings expand (units per second)
     public float lifetime = 3f;         // seconds until a ring fades out
@@ -52,7 +65,10 @@ public class Ripples : MonoBehaviour
         public float duration;
         public float t;
         public int next;
+        public Light light;
     }
+
+    Light liveLight;
 
     readonly List<Ripple> active = new List<Ripple>();
     readonly Stack<LineRenderer> unused = new Stack<LineRenderer>();
@@ -85,13 +101,17 @@ public class Ripples : MonoBehaviour
     void OnLiveBeat(HeartSample s)
     {
         float k = Mathf.InverseLerp(calmBpm, fastBpm, s.bpm);
-        Drop(Vector3.zero, Color.Lerp(calmColor, fastColor, k), 1f);
+        Color c = Color.Lerp(calmColor, fastColor, k);
+        if (useLights && liveLight == null) liveLight = CreateLight(Vector3.zero, c, "Live light");
+        Drop(Vector3.zero, c, 1f, liveLight);
     }
 
     void OnRecordingSaved(string path) => LoadOthers();
 
     public void LoadOthers()
     {
+        foreach (Source old in others)
+            if (old.light != null) Destroy(old.light.gameObject);
         others.Clear();
         List<HeartbeatRecording> recs = HeartbeatLibrary.LoadAll();
         int start = Mathf.Max(0, recs.Count - maxOthers);
@@ -104,27 +124,31 @@ public class Ripples : MonoBehaviour
             if (beats.Count == 0) continue;
 
             float angle = (float)i / n * Mathf.PI * 2f + Mathf.PI / 2f;
-            others.Add(new Source
+            var src = new Source
             {
                 name = rec.participant,
                 position = new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f) * othersRadius,
                 color = Color.HSVToRGB((float)i / n, 0.55f, 1f),
                 beats = beats,
                 duration = Mathf.Max(rec.DurationSeconds, beats[beats.Count - 1] + 0.5f)
-            });
+            };
+            if (useLights) src.light = CreateLight(src.position, src.color, rec.participant + " light");
+            others.Add(src);
         }
         Debug.Log($"RipplePool: loaded {others.Count} saved heartbeats");
     }
 
     void UpdateOthers(float dt)
     {
+        foreach (Source src in others)
+            if (src.light != null) src.light.enabled = showOthers;
         if (!showOthers) return;
         foreach (Source src in others)
         {
             src.t += dt;
             while (src.next < src.beats.Count && src.t >= src.beats[src.next])
             {
-                Drop(src.position, src.color, othersStrength);
+                Drop(src.position, src.color, othersStrength, src.light);
                 src.next++;
             }
             if (src.t >= src.duration) // loop the recording
@@ -135,11 +159,16 @@ public class Ripples : MonoBehaviour
         }
     }
 
-    // ---------- Ripples ----------
-
-    /// <summary>Drops a ripple (plus echo rings) at a local position.</summary>
-    public void Drop(Vector3 center, Color color, float strength)
+    public void Drop(Vector3 center, Color color, float strength, Light glow = null)
     {
+        if (water != null) water.Drop(new Vector2(center.x, center.y), strength * dropStrength);
+        if (glow != null)
+        {
+            glow.color = color;
+            glow.intensity = lightFlash * strength;
+        }
+        if (!drawRings) return;
+
         for (int i = 0; i <= echoRings; i++)
         {
             pending.Add(new Pending
@@ -155,6 +184,12 @@ public class Ripples : MonoBehaviour
     void Update()
     {
         UpdateOthers(Time.deltaTime);
+
+        // lights fade back down between beats
+        float fade = Time.deltaTime * lightFade;
+        if (liveLight != null) liveLight.intensity = Mathf.Lerp(liveLight.intensity, lightIdle, fade);
+        foreach (Source src in others)
+            if (src.light != null) src.light.intensity = Mathf.Lerp(src.light.intensity, lightIdle * othersStrength, fade);
 
         for (int i = pending.Count - 1; i >= 0; i--)
         {
@@ -199,6 +234,22 @@ public class Ripples : MonoBehaviour
         line.positionCount = segments;
         line.enabled = true;
         active.Add(new Ripple { line = line, center = p.center, color = p.color, strength = p.strength });
+    }
+
+    Light CreateLight(Vector3 center, Color color, string label)
+    {
+        var go = new GameObject(label);
+        go.transform.SetParent(transform, false);
+        go.transform.position = water != null
+            ? water.transform.TransformPoint(new Vector3(center.x, lightHeight, center.y))
+            : transform.TransformPoint(center + Vector3.back * lightHeight);
+        var l = go.AddComponent<Light>();
+        l.type = LightType.Point;
+        l.color = color;
+        l.range = lightRange;
+        l.intensity = lightIdle;
+        l.shadows = LightShadows.None;
+        return l;
     }
 
     LineRenderer CreateLine()

@@ -4,16 +4,6 @@ using System.IO;
 using System.Text;
 using UnityEngine;
 
-/// <summary>
-/// Records one person's heartbeat at a time into its own CSV file:
-///     [persistentDataPath]/HeartbeatRecordings/Name_yyyyMMdd_HHmmss.csv
-/// Columns: time_ms,raw,bpm,ibi_ms,beat
-///
-/// Also appends a summary row per session to sessions.csv in the same folder:
-///     participant,file,started,duration_s,beats,avg_bpm
-///
-/// Includes a simple on-screen panel (name field + Start/Stop) for the proof of concept.
-/// </summary>
 public class HeartbeatRecorder : MonoBehaviour
 {
     public ArduinoReader reader;
@@ -97,7 +87,7 @@ public class HeartbeatRecorder : MonoBehaviour
         if (!IsRecording) return;
 
         if (startMs < 0) startMs = s.arduinoMs;
-        if (lastMs >= 0 && s.arduinoMs < lastMs) // Arduino restarted: continue the timeline
+        if (lastMs >= 0 && s.arduinoMs < lastMs) // Arduino restarted
         {
             timeOffset = elapsedMs + 20;
             startMs = s.arduinoMs;
@@ -137,12 +127,11 @@ public class HeartbeatRecorder : MonoBehaviour
         return sb.ToString();
     }
 
-    // ---------- Quick proof-of-concept UI ----------
     void OnGUI()
     {
         if (!showDebugUI) return;
 
-        GUILayout.BeginArea(new Rect(10, 10, 320, 230), GUI.skin.box);
+        GUILayout.BeginArea(new Rect(300, 10, 320, 230), GUI.skin.box);
         GUILayout.Label(reader != null && reader.IsConnected
             ? $"Arduino connected   BPM: {reader.Latest.bpm}   raw: {reader.Latest.raw}"
             : "Arduino NOT connected (check port name)");
